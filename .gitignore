@@ -12,3 +12,5 @@ data/*.csv
 *.tfstate.backup
 .terraform.lock.hcl
 terraform.tfvars
+terraform/build/
+*.pem
