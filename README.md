@@ -134,8 +134,3 @@ python run.py
 # API available at http://localhost:8000
 ```
 
-## Deployment
-
-Infrastructure is defined in `terraform/`. See `MANUAL_DEPLOY_GUIDE.md` for the step-by-step manual deployment approach used for the demo (apply → load data → screenshot → destroy).
-
-The serverless layer (Lambda + API Gateway + DynamoDB) remains permanently deployed after teardown of the EC2/RDS infrastructure.
