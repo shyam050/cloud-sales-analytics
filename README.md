@@ -117,7 +117,6 @@ Produces 50,000 transactions across:
 - **34 products**, **5 regions**, **3 customer segments**
 - Analytics aggregated entirely in MySQL — no application-side loops
 - Response times consistently **120-350ms** (per resume) on t3.micro under test load
-- **99.95%** uptime and **99.98%** data completeness (per architecture design)
 
 ## Local Development
 
