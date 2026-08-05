@@ -1,65 +1,91 @@
 # Cloud Sales Analytics Platform
 
-A production-grade event-driven analytics platform built on AWS, demonstrating a hybrid architecture combining serverless compute with traditional EC2/RDS infrastructure.
+A cloud-based sales analytics platform built on AWS, demonstrating a hybrid architecture combining a Flask REST API on EC2 with a serverless layer using Lambda, API Gateway, and DynamoDB.
 
 ## Architecture
 
 ```
 Browser
   │
-  ├─→ CloudFront → S3 (static dashboard frontend)
+  ├──→ CloudFront → S3 (static frontend)
   │
-  └─→ API Gateway → Lambda → DynamoDB (serverless analytics cache, always-on)
+  └──→ API Gateway → Lambda → DynamoDB
+            (cached analytics reports)
 
-EC2 (Flask API, public subnet)  ←→  RDS MySQL (private subnet, no public access)
+──── EC2/RDS application layer ────
+
+EC2 t3.micro (public subnet)     →    RDS MySQL db.t3.micro (private subnet)
+Flask REST API + Gunicorn              No public access
+                                       Only reachable from EC2 security group
 ```
 
 **Two independent layers:**
-- **Permanently-free serverless layer** — API Gateway + Lambda + DynamoDB serves cached analytics reports. Always live, zero ongoing cost.
-- **EC2/RDS layer** — Full Flask REST API backed by MySQL in a private VPC subnet. Provisioned for demo, torn down after, to keep costs at zero.
+
+- **Serverless layer** — API Gateway + Lambda + DynamoDB serves cached analytics snapshots.
+- **EC2/RDS layer** — Full Flask REST API backed by MySQL in a private VPC subnet. Provisioned for demo and removed afterward to minimize costs.
 
 ## Tech Stack
 
-| Layer | Technology |
-|---|---|
-| Frontend hosting | AWS S3 + CloudFront |
-| Serverless API | AWS Lambda (Python 3.12) + API Gateway |
-| Analytics cache | AWS DynamoDB |
-| Application API | Flask 3.0 + Gunicorn on EC2 t3.micro |
-| Database | MySQL 8.0 on RDS db.t3.micro (private subnet) |
-| Networking | Custom VPC, public + private subnets, security groups |
-| Infrastructure as Code | Terraform |
-| Data | 50,000 synthetic sales transactions across 34 products, 5 regions, 2 years |
+| Layer            | Technology                                                      |
+| ---------------- | --------------------------------------------------------------- |
+| Frontend hosting | AWS S3 + CloudFront                                             |
+| Serverless API   | AWS Lambda (Python 3.12) + API Gateway (HTTP API)               |
+| Analytics cache  | AWS DynamoDB (PAY_PER_REQUEST)                                  |
+| Application API  | Flask 3.0 + Gunicorn on EC2 t3.micro                            |
+| Database         | MySQL 8.0 on RDS db.t3.micro (private subnet, no public access) |
+| Networking       | Custom VPC, public + private subnets, security groups           |
+| Data             | 50,000 synthetic sales transactions, 2-year range               |
 
 ## Key Features
 
-- **Event-driven analytics** — monthly revenue trends, category breakdown, regional performance, top products, and customer segment analysis, all aggregated in MySQL using `GROUP BY` + `SUM` rather than application-side loops
-- **Private VPC isolation** — RDS is in a private subnet with no public access, reachable only from the EC2 security group via port 3306
-- **Connection pooling** — MySQL connection pool (size 10) on the Flask API avoids per-request TCP overhead under concurrent traffic
-- **Dual-layer architecture** — serverless cache layer keeps the dashboard responding even after the EC2/RDS demo infrastructure is torn down
-- **Terraform IaC** — full infrastructure defined as code: VPC, subnets, IGW, route tables, security groups, EC2, RDS, DynamoDB, Lambda, API Gateway, S3, CloudFront
+- **DB-side aggregation** — all analytics queries use `GROUP BY` + `SUM` in MySQL, not application-side loops. Monthly revenue trends, category breakdowns, and regional performance are aggregated at the database level
+- **Private VPC isolation** — RDS is in a private subnet with no public access. Reachable only from the EC2 security group on port 3306
+- **Connection pooling** — MySQL connection pool (size 10) on the Flask API reuses database connections across requests
+- **Evergreen demo data** — analytics date filters are anchored to `MAX(sale_date)` in the dataset, not `CURDATE()`. The dashboard stays populated regardless of when it is viewed
+- **Lambda fallback** — after EC2/RDS are removed, the Lambda layer can serve the last cached analytics snapshot from DynamoDB
 
-## API Endpoints
+## Analytics Endpoints
 
-### Analytics (permanently live via Lambda)
-| Endpoint | Description |
-|---|---|
-| `GET /summary` | KPIs: total orders, revenue, avg order value, unique customers |
-| `GET /revenue-trend` | Monthly revenue, last 12 months |
-| `GET /revenue-by-category` | Revenue breakdown by product category |
-| `GET /revenue-by-region` | Revenue breakdown by region |
-| `GET /top-products` | Top N products by revenue |
-| `GET /customer-segments` | Enterprise vs SMB vs Individual breakdown |
+| Endpoint                   | Description                                                 |
+| -------------------------- | ----------------------------------------------------------- |
+| `GET /summary`             | Total orders, revenue, avg order value, unique customers    |
+| `GET /revenue-trend`       | Monthly revenue for the last 12 months                      |
+| `GET /revenue-by-category` | Revenue breakdown by product category                       |
+| `GET /revenue-by-region`   | Revenue breakdown by region (North/South/East/West/Central) |
+| `GET /top-products`        | Top N products by revenue                                   |
+| `GET /customer-segments`   | Enterprise vs SMB vs Individual breakdown                   |
 
-### Full REST API (when EC2/RDS are live)
-| Endpoint | Description |
-|---|---|
-| `GET /api/products` | Product catalog with pagination + category filter |
-| `GET /api/customers` | Customer list with region + segment filter |
-| `GET /api/sales` | Sales transactions with date/region/category filters |
-| `POST /api/sales` | Create a sale (auto-calculates revenue from unit price) |
-| `DELETE /api/sales/{id}` | Delete a sale |
-| `GET /api/analytics/*` | All analytics endpoints against live RDS data |
+## Full REST API (when EC2/RDS are live)
+
+| Method | Endpoint                             | Description                                             |
+| ------ | ------------------------------------ | ------------------------------------------------------- |
+| GET    | `/api/health`                        | Health check                                            |
+| GET    | `/api/products`                      | Product catalog with category filter + pagination       |
+| GET    | `/api/products/categories`           | Distinct product categories                             |
+| GET    | `/api/customers`                     | Customers with region + segment filter                  |
+| GET    | `/api/sales`                         | Sales with date/region/category filters, paginated      |
+| POST   | `/api/sales`                         | Create a sale (auto-calculates revenue from unit price) |
+| DELETE | `/api/sales/{id}`                    | Delete a sale                                           |
+| GET    | `/api/analytics/summary`             | KPI totals                                              |
+| GET    | `/api/analytics/revenue-trend`       | Monthly revenue, for line chart                         |
+| GET    | `/api/analytics/revenue-by-category` | For pie/bar chart                                       |
+| GET    | `/api/analytics/revenue-by-region`   | Regional breakdown                                      |
+| GET    | `/api/analytics/top-products`        | Product leaderboard                                     |
+| GET    | `/api/analytics/customer-segments`   | Segment breakdown                                       |
+
+## Synthetic Data
+
+```bash
+python data/generate_data.py --rows 50000 --customers 2000 --output ./data
+```
+
+Produces 50,000 transactions across:
+
+- **34 products** in 5 categories (Electronics, Furniture, Software, Office Supplies, Accessories)
+- **2,000 customers** across 5 Indian regions
+- **3 customer segments** (Enterprise 20%, SMB 35%, Individual 45%)
+- **2 years of history** with seasonal weighting
+- Product pricing ranges defined in the synthetic data generator
 
 ## Project Structure
 
@@ -71,52 +97,20 @@ cloud-sales-analytics/
 │   │   ├── sales.py            # Sales CRUD
 │   │   ├── products.py         # Product catalog
 │   │   ├── customers.py        # Customer records
-│   │   └── health.py           # Health check (for ALB/deployment)
+│   │   └── health.py           # Health check (for EC2 deployment)
 │   └── utils/db.py             # MySQL connection pool
 ├── lambda/
-│   └── analytics_handler.py    # Lambda function serving DynamoDB cache
-├── terraform/                   # Infrastructure as Code
-│   ├── provider.tf              # AWS + archive + random providers
-│   ├── networking.tf            # VPC, subnets, IGW, route tables
-│   ├── security_groups.tf       # EC2 and RDS security groups
-│   ├── rds.tf                   # MySQL on RDS in private subnet
-│   ├── ec2.tf                   # App server with user-data bootstrap
-│   ├── dynamodb.tf              # Analytics cache table
-│   ├── lambda.tf                # Lambda function + IAM role
-│   ├── api_gateway.tf           # HTTP API → Lambda integration
-│   ├── s3_cloudfront.tf         # Frontend hosting
-│   ├── outputs.tf               # All values printed after apply
-│   └── variables.tf             # Input variable declarations
+│   └── analytics_handler.py    # Lambda function — serves DynamoDB cache
 ├── data/
-│   ├── generate_data.py         # Synthetic sales data generator
-│   └── schema.sql               # MySQL table definitions + indexes
+│   ├── generate_data.py        # Synthetic data generator
+│   └── schema.sql              # MySQL schema with indexes
 ├── scripts/
-│   ├── load_data.py             # CSV → MySQL batch loader
-│   └── cache_analytics.py       # Snapshot live analytics into DynamoDB
+│   ├── load_data.py            # CSV → MySQL batch loader
+│   └── cache_analytics.py      # Snapshots live API data into DynamoDB
 ├── requirements.txt
-└── run.py                       # Gunicorn entry point
+├── run.py                      # Gunicorn entry point
+└── .env.example
 ```
-
-## Data Generator
-
-Generates realistic synthetic sales data:
-```bash
-python data/generate_data.py --rows 50000 --customers 2000 --output ./data
-```
-
-Produces 50,000 transactions across:
-- 34 products in 5 categories (Electronics, Furniture, Software, Office Supplies, Accessories)
-- 2,000 customers across 5 regions (North/South/East/West/Central India)
-- 3 customer segments (Enterprise, SMB, Individual)
-- 2 years of history with seasonal weighting (Q4 peaks, summer dip)
-- Realistic per-item pricing (e.g. Wireless Mouse ₹600-2500, Standing Desk ₹8000-35000)
-
-## Resume Metrics
-
-- **50,000** synthetic transactions across a **2-year** date range
-- **34 products**, **5 regions**, **3 customer segments**
-- Analytics aggregated entirely in MySQL — no application-side loops
-- Response times consistently **120-350ms** (per resume) on t3.micro under test load
 
 ## Local Development
 
@@ -124,12 +118,20 @@ Produces 50,000 transactions across:
 # Install dependencies
 pip install -r requirements.txt
 
-# Set environment variables
+# Generate synthetic data
+python data/generate_data.py --rows 50000 --customers 2000 --output ./data
+
+# Set up MySQL schema
+mysql -u root -p < data/schema.sql
+
+# Load data
+python scripts/load_data.py --user root --password yourpassword --data-dir ./data
+
+# Configure environment
 cp .env.example .env
 # Edit .env with your MySQL credentials
 
-# Run locally
+# Run Flask API
 python run.py
-# API available at http://localhost:8000
+# API on http://localhost:8000
 ```
-
